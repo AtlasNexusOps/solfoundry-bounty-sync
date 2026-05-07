@@ -1,0 +1,669 @@
+diff --git a/services/github-bounty-sync/.env.example b/services/github-bounty-sync/.env.example
+new file mode 100755
+index 0000000..61f52ce
+--- /dev/null
++++ b/services/github-bounty-sync/.env.example
+@@ -0,0 +1,8 @@
++SOLFOUNDRY_GITHUB_TOKEN=
++SOLFOUNDRY_GITHUB_REPOS='["SolFoundry/solfoundry"]'
++SOLFOUNDRY_GITHUB_LABELS_ANY='["bounty","T1","T2","T3"]'
++SOLFOUNDRY_GITHUB_WEBHOOK_SECRET=change-me
++SOLFOUNDRY_SOLFOUNDRY_API_URL=
++SOLFOUNDRY_SOLFOUNDRY_API_TOKEN=
++SOLFOUNDRY_DRY_RUN=true
++SOLFOUNDRY_DATABASE_URL=sqlite:///./solfoundry_bounty_sync.db
+diff --git a/services/github-bounty-sync/.gitignore b/services/github-bounty-sync/.gitignore
+new file mode 100755
+index 0000000..d241abd
+--- /dev/null
++++ b/services/github-bounty-sync/.gitignore
+@@ -0,0 +1,11 @@
++.venv/
++__pycache__/
++*.py[cod]
++.pytest_cache/
++.ruff_cache/
++.mypy_cache/
++*.db
++dist/
++build/
++*.egg-info/
++.env
+diff --git a/services/github-bounty-sync/LICENSE b/services/github-bounty-sync/LICENSE
+new file mode 100755
+index 0000000..cf468e7
+--- /dev/null
++++ b/services/github-bounty-sync/LICENSE
+@@ -0,0 +1,21 @@
++MIT License
++
++Copyright (c) 2026 Atlas Nexus Ops
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.
+diff --git a/services/github-bounty-sync/README.md b/services/github-bounty-sync/README.md
+new file mode 100755
+index 0000000..fc9758f
+--- /dev/null
++++ b/services/github-bounty-sync/README.md
+@@ -0,0 +1,56 @@
++# solfoundry-bounty-sync
++
++Production-ready GitHub issue scraper + publisher for the SolFoundry bounty ingestion workflow.
++
++Built for SolFoundry issue #840: **Bounty T2: GitHub Issue Scraper for Foundry Bounties**.
++
++## What it does
++
++- polls configurable GitHub repositories for open bounty issues
++- normalizes issues into a stable `BountyRecord` schema
++- maps tiers from issue titles/labels (`T1`, `T2`, `T3`)
++- publishes records to a SolFoundry API endpoint, or runs safely in dry-run mode
++- supports GitHub `issues` webhooks with HMAC SHA-256 signature verification
++- stores sync state in SQLite for dedupe/idempotency
++- exposes `/healthz`, `/sync`, and `/webhooks/github`
++- ships with CLI, tests, and typed Pydantic models
++
++## Quick start
++
++```bash
++python -m venv .venv
++. .venv/bin/activate
++pip install -e '.[dev]'
++cp .env.example .env
++solfoundry-bounty-sync sync
++solfoundry-bounty-sync serve --port 8080
++```
++
++## Configuration
++
++Environment variables use the `SOLFOUNDRY_` prefix.
++
++```bash
++SOLFOUNDRY_GITHUB_TOKEN=github_pat_or_classic_token
++SOLFOUNDRY_GITHUB_REPOS='["SolFoundry/solfoundry"]'
++SOLFOUNDRY_GITHUB_LABELS_ANY='["bounty","T1","T2","T3"]'
++SOLFOUNDRY_GITHUB_WEBHOOK_SECRET=change-me
++SOLFOUNDRY_SOLFOUNDRY_API_URL=https://api.solfoundry.example
++SOLFOUNDRY_SOLFOUNDRY_API_TOKEN=token
++SOLFOUNDRY_DRY_RUN=true
++SOLFOUNDRY_DATABASE_URL=sqlite:///./solfoundry_bounty_sync.db
++```
++
++Dry-run is enabled by default so the package can be verified without touching production.
++
++## Verification checklist
++
++```bash
++python -m pytest
++python -m ruff check .
++python -m build
++```
++
++## Integration notes
++
++The publisher expects `POST {SOLFOUNDRY_SOLFOUNDRY_API_URL}/bounties` with the normalized `BountyRecord` JSON. If SolFoundry's internal API route differs, only `publisher.py` needs a small adapter change; ingestion, mapping, dedupe, and webhook verification remain unchanged.
+diff --git a/services/github-bounty-sync/pyproject.toml b/services/github-bounty-sync/pyproject.toml
+new file mode 100755
+index 0000000..bc29fce
+--- /dev/null
++++ b/services/github-bounty-sync/pyproject.toml
+@@ -0,0 +1,46 @@
++[build-system]
++requires = ["hatchling>=1.25"]
++build-backend = "hatchling.build"
++
++[project]
++name = "solfoundry-bounty-sync"
++version = "0.1.0"
++description = "Production-ready GitHub issue scraper and publisher for SolFoundry bounty ingestion."
++readme = "README.md"
++requires-python = ">=3.10"
++license = { text = "MIT" }
++authors = [{ name = "Atlas Nexus Ops", email = "atlasnexus.ops@proton.me" }]
++keywords = ["solfoundry", "bounties", "github", "scraper", "webhook", "foundry"]
++classifiers = [
++  "Development Status :: 4 - Beta",
++  "Intended Audience :: Developers",
++  "License :: OSI Approved :: MIT License",
++  "Programming Language :: Python :: 3",
++  "Programming Language :: Python :: 3.10",
++  "Programming Language :: Python :: 3.11",
++  "Programming Language :: Python :: 3.12",
++  "Topic :: Internet :: WWW/HTTP",
++]
++dependencies = [
++  "fastapi>=0.111",
++  "httpx>=0.27",
++  "pydantic>=2.7",
++  "pydantic-settings>=2.3",
++  "uvicorn[standard]>=0.30",
++]
++
++[project.optional-dependencies]
++dev = ["pytest>=8.2", "respx>=0.21", "ruff>=0.5", "mypy>=1.10"]
++
++[project.scripts]
++solfoundry-bounty-sync = "solfoundry_bounty_sync.cli:main"
++
++[tool.hatch.build.targets.wheel]
++packages = ["solfoundry_bounty_sync"]
++
++[tool.ruff]
++line-length = 100
++target-version = "py310"
++
++[tool.pytest.ini_options]
++testpaths = ["tests"]
+diff --git a/services/github-bounty-sync/solfoundry_bounty_sync/__init__.py b/services/github-bounty-sync/solfoundry_bounty_sync/__init__.py
+new file mode 100755
+index 0000000..77cc279
+--- /dev/null
++++ b/services/github-bounty-sync/solfoundry_bounty_sync/__init__.py
+@@ -0,0 +1,4 @@
++"""SolFoundry bounty sync package."""
++
++__all__ = ["__version__"]
++__version__ = "0.1.0"
+diff --git a/services/github-bounty-sync/solfoundry_bounty_sync/app.py b/services/github-bounty-sync/solfoundry_bounty_sync/app.py
+new file mode 100755
+index 0000000..4c512f3
+--- /dev/null
++++ b/services/github-bounty-sync/solfoundry_bounty_sync/app.py
+@@ -0,0 +1,52 @@
++from __future__ import annotations
++
++from fastapi import FastAPI, Header, HTTPException, Request
++
++from .config import load_settings
++from .github import parse_webhook_issue, verify_github_signature
++from .mapper import issue_to_bounty
++from .publisher import SolFoundryPublisher, stable_payload_hash
++from .service import sync_once
++from .state import SyncState
++
++app = FastAPI(title="SolFoundry Bounty Sync", version="0.1.0")
++
++
++@app.get("/healthz")
++def healthz() -> dict[str, str]:
++    return {"status": "ok"}
++
++
++@app.post("/sync")
++async def sync() -> dict[str, int]:
++    return await sync_once(load_settings())
++
++
++@app.post("/webhooks/github")
++async def github_webhook(
++    request: Request,
++    x_github_event: str = Header(default=""),
++    x_hub_signature_256: str | None = Header(default=None),
++) -> dict[str, str]:
++    settings = load_settings()
++    body = await request.body()
++    if settings.github_webhook_secret:
++        secret = settings.github_webhook_secret.get_secret_value()
++        if not verify_github_signature(secret, body, x_hub_signature_256):
++            raise HTTPException(status_code=401, detail="invalid signature")
++    if x_github_event != "issues":
++        return {"status": "ignored"}
++    payload = await request.json()
++    repo = payload.get("repository", {}).get("full_name")
++    issue = parse_webhook_issue(repo, payload) if repo else None
++    if not issue:
++        return {"status": "ignored"}
++    record = issue_to_bounty(issue)
++    digest = stable_payload_hash(record)
++    state = SyncState(settings.database_url)
++    if state.seen_same(record.source_id, digest):
++        return {"status": "duplicate"}
++    sf_token = settings.solfoundry_api_token.get_secret_value() if settings.solfoundry_api_token else None
++    result = await SolFoundryPublisher(settings.solfoundry_api_url, sf_token, settings.dry_run).publish(record)
++    state.mark(record.source_id, digest, result.bounty_id)
++    return {"status": result.status, "bounty_id": result.bounty_id or ""}
+diff --git a/services/github-bounty-sync/solfoundry_bounty_sync/cli.py b/services/github-bounty-sync/solfoundry_bounty_sync/cli.py
+new file mode 100755
+index 0000000..989a5e9
+--- /dev/null
++++ b/services/github-bounty-sync/solfoundry_bounty_sync/cli.py
+@@ -0,0 +1,29 @@
++from __future__ import annotations
++
++import argparse
++import asyncio
++import json
++
++import uvicorn
++
++from .app import app
++from .config import load_settings
++from .service import sync_once
++
++
++def main() -> None:
++    parser = argparse.ArgumentParser(description="Sync GitHub bounty issues into SolFoundry")
++    sub = parser.add_subparsers(dest="cmd", required=True)
++    sub.add_parser("sync", help="Run one polling sync")
++    serve = sub.add_parser("serve", help="Run FastAPI webhook/API server")
++    serve.add_argument("--host", default="0.0.0.0")
++    serve.add_argument("--port", type=int, default=8080)
++    args = parser.parse_args()
++    if args.cmd == "sync":
++        print(json.dumps(asyncio.run(sync_once(load_settings())), indent=2))
++    elif args.cmd == "serve":
++        uvicorn.run(app, host=args.host, port=args.port)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/services/github-bounty-sync/solfoundry_bounty_sync/config.py b/services/github-bounty-sync/solfoundry_bounty_sync/config.py
+new file mode 100755
+index 0000000..1e35fbd
+--- /dev/null
++++ b/services/github-bounty-sync/solfoundry_bounty_sync/config.py
+@@ -0,0 +1,24 @@
++from __future__ import annotations
++
++from pydantic import AnyHttpUrl, Field, SecretStr
++from pydantic_settings import BaseSettings, SettingsConfigDict
++
++
++class Settings(BaseSettings):
++    model_config = SettingsConfigDict(env_file=".env", env_prefix="SOLFOUNDRY_", extra="ignore")
++
++    github_token: SecretStr | None = None
++    github_repos: list[str] = Field(default_factory=lambda: ["SolFoundry/solfoundry"])
++    github_labels_any: list[str] = Field(default_factory=lambda: ["bounty", "T1", "T2", "T3"])
++    github_webhook_secret: SecretStr | None = None
++
++    solfoundry_api_url: AnyHttpUrl | None = None
++    solfoundry_api_token: SecretStr | None = None
++    dry_run: bool = True
++
++    poll_limit: int = 50
++    database_url: str = "sqlite:///./solfoundry_bounty_sync.db"
++
++
++def load_settings() -> Settings:
++    return Settings()
+diff --git a/services/github-bounty-sync/solfoundry_bounty_sync/github.py b/services/github-bounty-sync/solfoundry_bounty_sync/github.py
+new file mode 100755
+index 0000000..7d1a2bb
+--- /dev/null
++++ b/services/github-bounty-sync/solfoundry_bounty_sync/github.py
+@@ -0,0 +1,58 @@
++from __future__ import annotations
++
++import hmac
++from hashlib import sha256
++from typing import Any
++
++import httpx
++
++from .models import GitHubIssue
++
++GITHUB_API = "https://api.github.com"
++
++
++class GitHubClient:
++    def __init__(self, token: str | None = None, base_url: str = GITHUB_API) -> None:
++        headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
++        if token:
++            headers["Authorization"] = f"Bearer {token}"
++        self.client = httpx.AsyncClient(base_url=base_url, headers=headers, timeout=30)
++
++    async def close(self) -> None:
++        await self.client.aclose()
++
++    async def list_issues(self, repo: str, labels: list[str] | None = None, limit: int = 50) -> list[GitHubIssue]:
++        params: dict[str, Any] = {"state": "open", "per_page": min(limit, 100), "sort": "updated"}
++        if labels:
++            params["labels"] = ",".join(labels)
++        response = await self.client.get(f"/repos/{repo}/issues", params=params)
++        response.raise_for_status()
++        return [self._parse_issue(repo, item) for item in response.json() if "pull_request" not in item]
++
++    def _parse_issue(self, repo: str, raw: dict[str, Any]) -> GitHubIssue:
++        return GitHubIssue(
++            id=raw["id"],
++            number=raw["number"],
++            repo=repo,
++            title=raw["title"],
++            body=raw.get("body") or "",
++            state=raw["state"],
++            labels=[label["name"] for label in raw.get("labels", [])],
++            author=raw.get("user", {}).get("login", "unknown"),
++            html_url=raw["html_url"],
++            created_at=raw["created_at"],
++            updated_at=raw["updated_at"],
++        )
++
++
++def verify_github_signature(secret: str, body: bytes, signature: str | None) -> bool:
++    if not signature or not signature.startswith("sha256="):
++        return False
++    expected = "sha256=" + hmac.new(secret.encode(), body, sha256).hexdigest()
++    return hmac.compare_digest(expected, signature)
++
++
++def parse_webhook_issue(repo_full_name: str, payload: dict[str, Any]) -> GitHubIssue | None:
++    if "issue" not in payload or "pull_request" in payload["issue"]:
++        return None
++    return GitHubClient()._parse_issue(repo_full_name, payload["issue"])
+diff --git a/services/github-bounty-sync/solfoundry_bounty_sync/mapper.py b/services/github-bounty-sync/solfoundry_bounty_sync/mapper.py
+new file mode 100755
+index 0000000..77ecbd9
+--- /dev/null
++++ b/services/github-bounty-sync/solfoundry_bounty_sync/mapper.py
+@@ -0,0 +1,35 @@
++from __future__ import annotations
++
++import re
++
++from .models import BountyRecord, BountyTier, GitHubIssue
++
++_TIER_RE = re.compile(r"\bT([123])\b", re.IGNORECASE)
++
++
++def detect_tier(issue: GitHubIssue) -> BountyTier:
++    haystack = " ".join([issue.title, *(issue.labels or [])])
++    match = _TIER_RE.search(haystack)
++    if not match:
++        return BountyTier.UNKNOWN
++    return BountyTier(f"T{match.group(1)}")
++
++
++def issue_to_bounty(issue: GitHubIssue) -> BountyRecord:
++    return BountyRecord(
++        source_id=f"{issue.repo}#{issue.number}",
++        source_url=issue.html_url,
++        repo=issue.repo,
++        issue_number=issue.number,
++        title=issue.title.strip(),
++        description=(issue.body or "").strip(),
++        tier=detect_tier(issue),
++        labels=issue.labels,
++        author=issue.author,
++        metadata={
++            "github_issue_id": issue.id,
++            "github_state": issue.state,
++            "github_created_at": issue.created_at.isoformat(),
++            "github_updated_at": issue.updated_at.isoformat(),
++        },
++    )
+diff --git a/services/github-bounty-sync/solfoundry_bounty_sync/models.py b/services/github-bounty-sync/solfoundry_bounty_sync/models.py
+new file mode 100755
+index 0000000..5e96be1
+--- /dev/null
++++ b/services/github-bounty-sync/solfoundry_bounty_sync/models.py
+@@ -0,0 +1,48 @@
++from __future__ import annotations
++
++from datetime import datetime
++from enum import Enum
++from typing import Any
++
++from pydantic import BaseModel, Field, HttpUrl
++
++
++class BountyTier(str, Enum):
++    T1 = "T1"
++    T2 = "T2"
++    T3 = "T3"
++    UNKNOWN = "UNKNOWN"
++
++
++class GitHubIssue(BaseModel):
++    id: int
++    number: int
++    repo: str
++    title: str
++    body: str | None = None
++    state: str
++    labels: list[str] = Field(default_factory=list)
++    author: str
++    html_url: HttpUrl
++    created_at: datetime
++    updated_at: datetime
++
++
++class BountyRecord(BaseModel):
++    source: str = "github"
++    source_id: str
++    source_url: HttpUrl
++    repo: str
++    issue_number: int
++    title: str
++    description: str = ""
++    tier: BountyTier = BountyTier.UNKNOWN
++    labels: list[str] = Field(default_factory=list)
++    author: str
++    metadata: dict[str, Any] = Field(default_factory=dict)
++
++
++class PublishResult(BaseModel):
++    status: str
++    bounty_id: str | None = None
++    message: str = ""
+diff --git a/services/github-bounty-sync/solfoundry_bounty_sync/publisher.py b/services/github-bounty-sync/solfoundry_bounty_sync/publisher.py
+new file mode 100755
+index 0000000..84b8539
+--- /dev/null
++++ b/services/github-bounty-sync/solfoundry_bounty_sync/publisher.py
+@@ -0,0 +1,28 @@
++from __future__ import annotations
++
++import hashlib
++
++import httpx
++
++from .models import BountyRecord, PublishResult
++
++
++def stable_payload_hash(record: BountyRecord) -> str:
++    return hashlib.sha256(record.model_dump_json(sort_keys=True).encode()).hexdigest()
++
++
++class SolFoundryPublisher:
++    def __init__(self, api_url: str | None, token: str | None, dry_run: bool = True) -> None:
++        self.api_url = str(api_url).rstrip("/") if api_url else None
++        self.token = token
++        self.dry_run = dry_run
++
++    async def publish(self, record: BountyRecord) -> PublishResult:
++        if self.dry_run or not self.api_url:
++            return PublishResult(status="dry_run", bounty_id=record.source_id, message="validated only")
++        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
++        async with httpx.AsyncClient(timeout=30, headers=headers) as client:
++            response = await client.post(f"{self.api_url}/bounties", json=record.model_dump(mode="json"))
++            response.raise_for_status()
++            data = response.json()
++            return PublishResult(status="published", bounty_id=str(data.get("id", record.source_id)))
+diff --git a/services/github-bounty-sync/solfoundry_bounty_sync/service.py b/services/github-bounty-sync/solfoundry_bounty_sync/service.py
+new file mode 100755
+index 0000000..634573a
+--- /dev/null
++++ b/services/github-bounty-sync/solfoundry_bounty_sync/service.py
+@@ -0,0 +1,32 @@
++from __future__ import annotations
++
++from .config import Settings
++from .github import GitHubClient
++from .mapper import issue_to_bounty
++from .publisher import SolFoundryPublisher, stable_payload_hash
++from .state import SyncState
++
++
++async def sync_once(settings: Settings) -> dict[str, int]:
++    token = settings.github_token.get_secret_value() if settings.github_token else None
++    sf_token = settings.solfoundry_api_token.get_secret_value() if settings.solfoundry_api_token else None
++    github = GitHubClient(token=token)
++    state = SyncState(settings.database_url)
++    publisher = SolFoundryPublisher(settings.solfoundry_api_url, sf_token, settings.dry_run)
++    counters = {"scanned": 0, "skipped": 0, "published": 0}
++    try:
++        for repo in settings.github_repos:
++            issues = await github.list_issues(repo, settings.github_labels_any, settings.poll_limit)
++            for issue in issues:
++                counters["scanned"] += 1
++                record = issue_to_bounty(issue)
++                digest = stable_payload_hash(record)
++                if state.seen_same(record.source_id, digest):
++                    counters["skipped"] += 1
++                    continue
++                result = await publisher.publish(record)
++                state.mark(record.source_id, digest, result.bounty_id)
++                counters["published"] += 1
++        return counters
++    finally:
++        await github.close()
+diff --git a/services/github-bounty-sync/solfoundry_bounty_sync/state.py b/services/github-bounty-sync/solfoundry_bounty_sync/state.py
+new file mode 100755
+index 0000000..1eb832b
+--- /dev/null
++++ b/services/github-bounty-sync/solfoundry_bounty_sync/state.py
+@@ -0,0 +1,53 @@
++from __future__ import annotations
++
++import sqlite3
++from pathlib import Path
++from urllib.parse import urlparse
++
++
++class SyncState:
++    def __init__(self, database_url: str) -> None:
++        parsed = urlparse(database_url)
++        if parsed.scheme and parsed.scheme != "sqlite":
++            raise ValueError("Only sqlite:// database_url is supported by the built-in state backend")
++        path = parsed.path if parsed.scheme else database_url
++        self.path = Path(path if path != "/" else "./solfoundry_bounty_sync.db")
++        self.path.parent.mkdir(parents=True, exist_ok=True)
++        self._init()
++
++    def _connect(self) -> sqlite3.Connection:
++        return sqlite3.connect(self.path)
++
++    def _init(self) -> None:
++        with self._connect() as conn:
++            conn.execute(
++                """
++                CREATE TABLE IF NOT EXISTS sync_state (
++                  source_id TEXT PRIMARY KEY,
++                  payload_hash TEXT NOT NULL,
++                  bounty_id TEXT,
++                  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
++                )
++                """
++            )
++
++    def seen_same(self, source_id: str, payload_hash: str) -> bool:
++        with self._connect() as conn:
++            row = conn.execute(
++                "SELECT payload_hash FROM sync_state WHERE source_id = ?", (source_id,)
++            ).fetchone()
++        return bool(row and row[0] == payload_hash)
++
++    def mark(self, source_id: str, payload_hash: str, bounty_id: str | None = None) -> None:
++        with self._connect() as conn:
++            conn.execute(
++                """
++                INSERT INTO sync_state (source_id, payload_hash, bounty_id)
++                VALUES (?, ?, ?)
++                ON CONFLICT(source_id) DO UPDATE SET
++                  payload_hash = excluded.payload_hash,
++                  bounty_id = excluded.bounty_id,
++                  updated_at = CURRENT_TIMESTAMP
++                """,
++                (source_id, payload_hash, bounty_id),
++            )
+diff --git a/services/github-bounty-sync/tests/test_mapper.py b/services/github-bounty-sync/tests/test_mapper.py
+new file mode 100755
+index 0000000..970373b
+--- /dev/null
++++ b/services/github-bounty-sync/tests/test_mapper.py
+@@ -0,0 +1,35 @@
++from datetime import datetime, timezone
++
++from solfoundry_bounty_sync.mapper import detect_tier, issue_to_bounty
++from solfoundry_bounty_sync.models import BountyTier, GitHubIssue
++
++
++def issue(title="Bounty T2: scraper", labels=None):
++    return GitHubIssue(
++        id=1,
++        number=840,
++        repo="SolFoundry/solfoundry",
++        title=title,
++        body="body",
++        state="open",
++        labels=labels or [],
++        author="alice",
++        html_url="https://github.com/SolFoundry/solfoundry/issues/840",
++        created_at=datetime.now(timezone.utc),
++        updated_at=datetime.now(timezone.utc),
++    )
++
++
++def test_detect_tier_from_title():
++    assert detect_tier(issue()) == BountyTier.T2
++
++
++def test_detect_tier_from_label():
++    assert detect_tier(issue("Build scraper", ["T3", "bounty"])) == BountyTier.T3
++
++
++def test_issue_to_bounty_schema():
++    bounty = issue_to_bounty(issue())
++    assert bounty.source_id == "SolFoundry/solfoundry#840"
++    assert bounty.tier == BountyTier.T2
++    assert bounty.issue_number == 840
+diff --git a/services/github-bounty-sync/tests/test_state.py b/services/github-bounty-sync/tests/test_state.py
+new file mode 100755
+index 0000000..645e10f
+--- /dev/null
++++ b/services/github-bounty-sync/tests/test_state.py
+@@ -0,0 +1,9 @@
++from solfoundry_bounty_sync.state import SyncState
++
++
++def test_state_dedupes(tmp_path):
++    state = SyncState(f"sqlite:///{tmp_path / 'state.db'}")
++    assert not state.seen_same("repo#1", "abc")
++    state.mark("repo#1", "abc", "bounty-1")
++    assert state.seen_same("repo#1", "abc")
++    assert not state.seen_same("repo#1", "def")
+diff --git a/services/github-bounty-sync/tests/test_webhook.py b/services/github-bounty-sync/tests/test_webhook.py
+new file mode 100755
+index 0000000..df9c4ec
+--- /dev/null
++++ b/services/github-bounty-sync/tests/test_webhook.py
+@@ -0,0 +1,12 @@
++import hmac
++from hashlib import sha256
++
++from solfoundry_bounty_sync.github import verify_github_signature
++
++
++def test_verify_github_signature():
++    body = b'{"ok":true}'
++    secret = "secret"
++    signature = "sha256=" + hmac.new(secret.encode(), body, sha256).hexdigest()
++    assert verify_github_signature(secret, body, signature)
++    assert not verify_github_signature(secret, body, "sha256=bad")

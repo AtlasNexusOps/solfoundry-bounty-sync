@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "solfoundry-bounty-sync"
-version = "0.1.0"
+version = "0.2.0"
 description = "Production-ready GitHub issue scraper and publisher for SolFoundry bounty ingestion."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -44,3 +44,4 @@ target-version = "py310"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_mode = "auto"
